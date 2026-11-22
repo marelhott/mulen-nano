@@ -100,14 +100,6 @@ const LazyBankScreen = lazy(async () => {
   const module = await import('./components/BankScreen');
   return { default: module.BankScreen };
 });
-const LazyCollageScreen = lazy(async () => {
-  const module = await import('./components/CollageScreen');
-  return { default: module.CollageScreen };
-});
-const LazyVariantsScreen = lazy(async () => {
-  const module = await import('./components/VariantsScreen');
-  return { default: module.VariantsScreen };
-});
 
 const MAX_GENERATED_IMAGES = 14; // Fallback; runtime uses PROVIDER_METADATA[provider].maxImages
 const PROVIDER_SETTINGS_STORAGE_KEY = 'providerSettings';
@@ -488,8 +480,6 @@ const App: React.FC = () => {
   const isAiUpscalerRoute = routePath === '/ai-upscaler' || routePath.startsWith('/ai-upscaler/');
   const isReframeRoute = routePath === '/reframe' || routePath.startsWith('/reframe/');
   const isBatchRoute = routePath === '/batch' || routePath.startsWith('/batch/');
-  const isVariantsRoute = routePath === '/varianty' || routePath.startsWith('/varianty/');
-  const isCollageRoute = routePath === '/kolaz' || routePath.startsWith('/kolaz/');
   const isBankRoute = routePath === '/databanka' || routePath.startsWith('/databanka/');
   // Nové state pro featury
   const [isCollectionsModalOpen, setIsCollectionsModalOpen] = useState(false);
@@ -3504,10 +3494,6 @@ Edit the provided image according to the instruction above. Preserve the origina
               ? 'reframe'
             : isBatchRoute
               ? 'batch'
-            : isVariantsRoute
-              ? 'varianty'
-            : isCollageRoute
-              ? 'kolaz'
             : isBankRoute
               ? 'databanka'
             : isStyleTransferRoute
@@ -3543,14 +3529,6 @@ Edit the provided image according to the instruction above. Preserve the origina
           }
           if (route === 'batch') {
             navigate('/batch');
-            return;
-          }
-          if (route === 'varianty') {
-            navigate('/varianty');
-            return;
-          }
-          if (route === 'kolaz') {
-            navigate('/kolaz');
             return;
           }
           if (route === 'databanka') {
@@ -3631,29 +3609,9 @@ Edit the provided image according to the instruction above. Preserve the origina
                 theme={theme}
               />
             </Suspense>
-          ) : isVariantsRoute ? (
-            <Suspense fallback={routeScreenFallback}>
-              <LazyVariantsScreen
-                providerSettings={providerSettings}
-                onOpenSettings={() => setIsSettingsModalOpen(true)}
-                onOpenLibrary={() => setIsGalleryExpanded(true)}
-                onToast={(t) => setToastWithLog(t)}
-                theme={theme}
-              />
-            </Suspense>
           ) : isBankRoute ? (
             <Suspense fallback={routeScreenFallback}>
               <LazyBankScreen onToast={(t) => setToastWithLog(t)} theme={theme} />
-            </Suspense>
-          ) : isCollageRoute ? (
-            <Suspense fallback={routeScreenFallback}>
-              <LazyCollageScreen
-                providerSettings={providerSettings}
-                onOpenSettings={() => setIsSettingsModalOpen(true)}
-                onOpenLibrary={() => setIsGalleryExpanded(true)}
-                onToast={(t) => setToastWithLog(t)}
-                theme={theme}
-              />
             </Suspense>
           ) : isBatchRoute ? (
             <Suspense fallback={routeScreenFallback}>

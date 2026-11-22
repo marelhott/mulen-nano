@@ -2,8 +2,6 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 const mocks = vi.hoisted(() => ({ list: vi.fn(), token: vi.fn(), index: vi.fn(), urls: vi.fn(), existing: vi.fn(), remove: vi.fn(), deleteBank: vi.fn(), wait: vi.fn(), blob: vi.fn(), save: vi.fn(), sync: vi.fn() }));
 vi.mock('./singleUserMediaStore', () => ({ listGeneratedLibraryImages: mocks.list, getGeneratedLibraryImageRecord: mocks.existing, removeGeneratedLibraryImage: mocks.remove, clearGeneratedLibraryImages: vi.fn(), resolveBlobFromSource: mocks.blob, saveGeneratedLibraryImage: mocks.save }));
 vi.mock('../services/bankService', () => ({ hasBankToken: mocks.token, loadBankIndex: mocks.index, getBankUrls: mocks.urls, deleteBankItems: mocks.deleteBank }));
-vi.mock('./variantsHistoryDB', () => ({ deleteVariantsImage: vi.fn() }));
-vi.mock('./collageHistoryDB', () => ({ deleteCollageImage: vi.fn() }));
 vi.mock('../services/mediaSync', () => ({ mediaChanged: vi.fn(), syncGeneratedRecord: mocks.sync, waitForGeneratedSync: mocks.wait }));
 import { isGeneratedImageDeleted, notifyGeneratedImagesDeleted } from './generatedImageEvents';
 import { deleteImage, getAllImages, saveToGallery } from './galleryDB';
