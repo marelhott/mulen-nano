@@ -12,9 +12,17 @@ import type { ToastType } from './Toast';
 import { AtelierEmptyState, AtelierInfoRows, AtelierRightPanel, AtelierSection } from './atelier/AtelierLayout';
 import { decideAdaptiveConcurrency, estimateDataUrlBytes, runConcurrentTasks } from '../utils/concurrencyRunner';
 import { toUserFacingAiError } from '../utils/aiErrorMessage';
+import { upscaleWithKandinsky, type KandinskyScale } from '../services/kandinskyService';
 
 type UpscaleMode = 'detail-enhance' | 'restore' | 'enhance' | 'denoise' | 'upscale-only';
-type UpscaleModelId = ImageModelId;
+/** Kandinsky nese v id i zvětšení a kreativitu, aby jiné nastavení vytvořilo nový výstup. */
+type KandinskyModelId = `kandinsky-sr-${KandinskyScale}x-c${number}`;
+type UpscaleModelId = ImageModelId | KandinskyModelId;
+type UpscaleEngine = 'models' | 'kandinsky';
+
+function isKandinsky(model: UpscaleModelId): model is KandinskyModelId {
+  return model.startsWith('kandinsky-sr-');
+}
 
 const DETAIL_ENHANCE_PROMPT = "Upscale this image and intelligently enhance real visible detail only. Improve sharpness, fine texture clarity, edge definition, material detail, and local contrast while preserving the original image faithfully. Do not redesign, repaint, stylize, beautify, relight creatively, add new objects, alter identity, change composition, change colors, or invent details that are not plausibly supported by the source. The result must look like a high-quality technical restoration and detail enhancement, not an AI reinterpretation.";
 const UPSCALE_PROMPT = "Upscale this image faithfully without any creative intent. Preserve the original photo as much as possible, only compute necessary artifacts.";
@@ -77,11 +85,15 @@ function modeLabel(mode: UpscaleMode): string {
 }
 
 function upscaleModelLabel(model: UpscaleModelId): string {
+  if (isKandinsky(model)) {
+    const [, scale, creativity] = model.match(/(\d)x-c(\d)/) || [];
+    return `Kandinsky SR ${scale}× • kreativita ${creativity}`;
+  }
   return imageModelById(model)?.title || model;
 }
 
-function upscaleModelSubtitle(model: UpscaleModelId): string {
-  return imageModelById(model)?.title || model;
+function outputLabel(mode: UpscaleMode, model: UpscaleModelId): string {
+  return isKandinsky(model) ? upscaleModelLabel(model) : `${modeLabel(mode)} • ${upscaleModelLabel(model)}`;
 }
 
 function modePrompt(mode: UpscaleMode): string {
@@ -108,9 +120,15 @@ export function AiUpscalerScreen(props: {
   const { onOpenLibrary, onOpenSettings, onToast, theme = 'dark' } = props;
 
   const [inputs, setInputs] = React.useState<ImageSlot[]>([]);
-  const [scale, setScale] = React.useState<2 | 4>(2);
-  const [mode, setMode] = React.useState<UpscaleMode>('detail-enhance');
-  const { model, settings } = useImageModelSelection();
+  const [scale, setScale] = React.useState<KandinskyScale>(2);
+  const [selectedMode, setMode] = React.useState<UpscaleMode>('detail-enhance');
+  const [engine, setEngine] = React.useState<UpscaleEngine>('models');
+  const [creativity, setCreativity] = React.useState(2);
+  const { model: selectedModel, settings } = useImageModelSelection();
+  // Kandinsky nemá režimy; pevný režim drží id výstupů nezávislé na skrytém přepínači.
+  const mode: UpscaleMode = engine === 'kandinsky' ? 'upscale-only' : selectedMode;
+  const model: UpscaleModelId = engine === 'kandinsky' ? `kandinsky-sr-${scale}x-c${creativity}` : selectedModel;
+  const actionLabel = engine === 'kandinsky' ? 'Kandinsky' : modeLabel(mode);
   const [isGenerating, setIsGenerating] = React.useState(false);
   const [phase, setPhase] = React.useState<'' | 'queue' | 'running' | 'finalizing'>('');
   const [batchProgress, setBatchProgress] = React.useState<{ current: number; total: number; fileName: string } | null>(null);
@@ -173,7 +191,7 @@ export function AiUpscalerScreen(props: {
     });
 
     if (inputsToProcess.length === 0) {
-      onToast({ type: 'info', message: `Všechny vstupy už mají hotový ${modeLabel(mode)} výstup.` });
+      onToast({ type: 'info', message: `Všechny vstupy už mají hotový ${actionLabel} výstup.` });
       return;
     }
 
@@ -189,7 +207,7 @@ export function AiUpscalerScreen(props: {
       inputDataUrl: input.dataUrl,
       status: 'pending' as const,
       createdAt: Date.now(),
-      detailsText: modeLabel(mode),
+      detailsText: actionLabel,
     }));
 
     setOutputs(prev => {
@@ -199,7 +217,10 @@ export function AiUpscalerScreen(props: {
     const inputByteSizes = inputsToProcess.map((input) => estimateDataUrlBytes(input.dataUrl));
     const averageBytes = inputByteSizes.length > 0 ? inputByteSizes.reduce((sum, value) => sum + value, 0) / inputByteSizes.length : 0;
     const maxBytes = inputByteSizes.length > 0 ? Math.max(...inputByteSizes) : 0;
-    const decision = decideAdaptiveConcurrency({ section: 'upscaler', itemCount: inputsToProcess.length, averageBytes, maxBytes });
+    // Kandinsky běží na jediné kartě, souběh by jen stál ve frontě.
+    const decision = isKandinsky(model)
+      ? { concurrency: 1, reason: 'jedna grafická karta na Modalu' }
+      : decideAdaptiveConcurrency({ section: 'upscaler', itemCount: inputsToProcess.length, averageBytes, maxBytes });
     setActiveConcurrency(decision.concurrency);
     setConcurrencyReason(decision.reason);
 
@@ -210,7 +231,7 @@ export function AiUpscalerScreen(props: {
         onTaskStateChange: ({ index, status, attempt }) => {
           const input = inputsToProcess[index];
           if (!input) return;
-          const label = modeLabel(mode);
+          const label = outputLabel(mode, model);
           if (status === 'running' || status === 'retrying') setPhase('running');
           setOutputs(prev => prev.map(o =>
             o.id === buildOutputId(input.id, mode, model)
@@ -221,8 +242,8 @@ export function AiUpscalerScreen(props: {
                   attempt,
                   detailsText:
                     status === 'retrying'
-                      ? `${label} • ${upscaleModelLabel(model)} • opakuji ${Math.min(attempt, 3)}/3…`
-                      : `${label} • ${upscaleModelLabel(model)} • odesílám…`,
+                      ? `${label} • opakuji ${Math.min(attempt, 3)}/3…`
+                      : `${label} • odesílám…`,
                 }
               : o
           ));
@@ -238,14 +259,15 @@ export function AiUpscalerScreen(props: {
         },
         worker: async (input) => {
           const modelName = model;
-          const provider = imageExecutionProvider({ model: modelName, settings });
-          const result = await provider.generateImage(
-            [{ data: input.dataUrl, mimeType: input.file.type }],
-            modePrompt(mode),
-            scale === 4 ? '2K' : '1K',
-            undefined,
-            false
-          );
+          const result = isKandinsky(modelName)
+            ? { imageBase64: await upscaleWithKandinsky(input.dataUrl, scale, creativity) }
+            : await imageExecutionProvider({ model: modelName, settings }).generateImage(
+                [{ data: input.dataUrl, mimeType: input.file.type }],
+                modePrompt(mode),
+                scale === 4 ? '2K' : '1K',
+                undefined,
+                false
+              );
 
           const dims = await loadImageMeta(result.imageBase64);
 
@@ -255,7 +277,7 @@ export function AiUpscalerScreen(props: {
                   ...o,
                   dataUrl: result.imageBase64,
                   status: 'done',
-                  detailsText: `${modeLabel(mode)} • ${upscaleModelLabel(model)} • ${dims.width}×${dims.height}`,
+                  detailsText: `${outputLabel(mode, model)} • ${dims.width}×${dims.height}`,
                   resultWidth: dims.width,
                   resultHeight: dims.height,
                   attempt: 1,
@@ -269,7 +291,7 @@ export function AiUpscalerScreen(props: {
               id: buildOutputId(input.id, mode, model),
               url: result.imageBase64,
               thumbnail: thumb,
-              prompt: `${modeLabel(mode)} — ${modePrompt(mode).slice(0, 80)}`,
+              prompt: isKandinsky(modelName) ? upscaleModelLabel(modelName) : `${modeLabel(mode)} — ${modePrompt(mode).slice(0, 80)}`,
               params: { engine: modelName, modelLabel: upscaleModelLabel(model), mode, scale, operation: 'upscale' },
             });
           } catch {
@@ -311,7 +333,7 @@ export function AiUpscalerScreen(props: {
       });
 
       if (completed > 0 && failed === 0) {
-        onToast({ type: 'success', message: inputsToProcess.length === 1 ? `${modeLabel(mode)} hotový.` : `${modeLabel(mode)} dokončen pro ${completed} soub.` });
+        onToast({ type: 'success', message: inputsToProcess.length === 1 ? `${actionLabel} hotový.` : `${actionLabel} dokončen pro ${completed} soub.` });
       } else if (completed > 0) {
         onToast({ type: 'warning', message: `Hotovo ${completed}/${inputsToProcess.length}. ${failed} selhalo.` });
       } else {
@@ -322,7 +344,7 @@ export function AiUpscalerScreen(props: {
       setPhase('');
       setBatchProgress(null);
     }
-  }, [inputs, mode, model, onToast, outputs, scale, settings]);
+  }, [actionLabel, creativity, inputs, mode, model, onToast, outputs, scale, settings]);
 
   const findInputForOutput = (output: OutputItem): ImageSlot | undefined => {
     return inputs.find(i => i.id === output.inputId);
@@ -344,11 +366,34 @@ export function AiUpscalerScreen(props: {
             className="mn-action-primary ambient-glow glow-green glow-weak"
           >
             {isGenerating
-              ? `${modeLabel(mode)} • ${phaseLabel || '…'}`
-              : `${modeLabel(mode)} ${scale}× • ${Math.max(1, pendingCount || inputs.length)} zbývá`
+              ? `${actionLabel} • ${phaseLabel || '…'}`
+              : `${actionLabel} ${scale}× • ${Math.max(1, pendingCount || inputs.length)} zbývá`
             }
           </button>
 
+          <div className="space-y-2">
+            <div className="mn-section-label">Nástroj</div>
+            <div className="grid grid-cols-2 gap-1.5">
+              {([['models', 'AI modely'], ['kandinsky', 'Kandinsky SR']] as const).map(([value, label]) => (
+                <button key={value} type="button" aria-pressed={engine === value} disabled={isGenerating}
+                  onClick={() => { setEngine(value); if (value === 'models' && scale === 1) setScale(2); }}
+                  className={`mn-option-button mn-upscale-scale ${engine === value ? 'mn-option-button-active' : ''}`}>{label}</button>
+              ))}
+            </div>
+          </div>
+
+          {engine === 'kandinsky' ? (
+            <div className="space-y-2">
+              <label htmlFor="kandinsky-creativity" className="mn-section-label flex justify-between">
+                <span>Kreativita</span><span>{creativity}</span>
+              </label>
+              <input id="kandinsky-creativity" type="range" min={0} max={8} step={1} value={creativity} disabled={isGenerating}
+                onChange={(e) => setCreativity(Number(e.target.value))} className="w-full accent-[var(--accent)]" />
+              <p className="text-[10px] leading-snug text-[var(--text-secondary)]">
+                Níže = věrnější předloze, výše = víc domyšlených detailů. První obrázek po pauze trvá déle (start karty).
+              </p>
+            </div>
+          ) : (
           <div className="space-y-2">
             <div className="mn-section-label">Režim</div>
             <div className="grid grid-cols-2 gap-1.5">
@@ -362,11 +407,13 @@ export function AiUpscalerScreen(props: {
             </div>
           </div>
 
+          )}
+
           <div className="space-y-2">
             <div className="mn-section-label">Zvětšení</div>
             <div className="flex items-center justify-between gap-1.5 bg-transparent pt-1">
-              {[2, 4].map(v => (
-                <button key={v} type="button" onClick={() => setScale(v as 2 | 4)}
+              {((engine === 'kandinsky' ? [1, 2, 4] : [2, 4]) as KandinskyScale[]).map(v => (
+                <button key={v} type="button" onClick={() => setScale(v)}
                   className={`mn-option-button mn-upscale-scale flex-1 ${scale === v ? 'mn-option-button-active' : ''}`}>{v}×</button>
               ))}
             </div>
@@ -453,11 +500,11 @@ export function AiUpscalerScreen(props: {
                     <div className="p-3 bg-[rgba(24,34,18,0.70)] backdrop-blur-sm flex items-center justify-between gap-2">
                       <div className="min-w-0 flex-1">
                         <div className="text-[9px] font-bold text-white truncate">{output.inputName}</div>
-                        <div className="text-[8px] text-white/40 uppercase tracking-wider">{modeLabel(output.mode)} • {upscaleModelLabel(output.model)}</div>
+                        <div className="text-[8px] text-white/40 uppercase tracking-wider">{outputLabel(output.mode, output.model)}</div>
                         <div className="text-[8px] text-white/30 truncate">{output.detailsText || ''}</div>
                       </div>
                       {isDone && output.dataUrl ? (
-                        <button type="button" onClick={e => { e.stopPropagation(); downloadDataUrl(output.dataUrl!, `${output.inputName.replace(/\.[^.]+$/, '')}-${modeLabel(output.mode).toLowerCase()}.png`); }}
+                        <button type="button" onClick={e => { e.stopPropagation(); downloadDataUrl(output.dataUrl!, `${output.inputName.replace(/\.[^.]+$/, '')}-${isKandinsky(output.model) ? output.model : modeLabel(output.mode).toLowerCase()}.${output.dataUrl!.startsWith('data:image/jpeg') ? 'jpg' : 'png'}`); }}
                           className="shrink-0 p-1.5 rounded-lg hover:bg-[rgba(45,62,33,0.70)] transition-colors text-white/50 hover:text-white" title="Stáhnout">
                           <Download className="w-3.5 h-3.5" strokeWidth={1.6} />
                         </button>
@@ -476,12 +523,12 @@ export function AiUpscalerScreen(props: {
         </div>
       </section>
 
-      <AtelierRightPanel onOpenLibrary={onOpenLibrary}>
+      <AtelierRightPanel onOpenLibrary={onOpenLibrary} modelSelector={engine === 'models'}>
         <AtelierSection title="Stav úlohy">
           <AtelierInfoRows
             rows={[
-              { label: 'Režim', value: modeLabel(mode) },
-              { label: 'Model', value: upscaleModelSubtitle(model) },
+              { label: 'Režim', value: engine === 'kandinsky' ? 'Super-resolution' : modeLabel(mode) },
+              { label: 'Model', value: upscaleModelLabel(model) },
               { label: 'Zvětšení', value: `${scale}×` },
               { label: 'Vstupů', value: inputs.length },
               { label: 'Čeká', value: pendingCount },
@@ -507,7 +554,7 @@ export function AiUpscalerScreen(props: {
         onClose={() => setSelectedImage(null)}
         generatedImage={selectedImage?.dataUrl || null}
         originalImage={selectedImage ? findInputForOutput(selectedImage)?.dataUrl || null : null}
-        prompt={selectedImage ? modePrompt(selectedImage.mode) : modePrompt(mode)}
+        prompt={isKandinsky(selectedImage?.model ?? model) ? upscaleModelLabel(selectedImage?.model ?? model) : modePrompt(selectedImage?.mode ?? mode)}
         timestamp={selectedImage?.createdAt}
         resolution={selectedImage?.resultWidth && selectedImage?.resultHeight
           ? `${selectedImage.resultWidth}×${selectedImage.resultHeight}`
