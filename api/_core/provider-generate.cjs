@@ -1,14 +1,26 @@
 const { generateText, generateImage, DEFAULT_TEXT_MODEL, DEFAULT_VISION_MODEL, DEFAULT_IMAGE_MODEL } = require('../../lib/openrouter.cjs');
 const { isExternalModel, generateExternalImage } = require('../../lib/external-images.cjs');
-const { json, denyUnauthorized } = require('../../lib/apiAuth.cjs');
+const { json, denyUnauthorized, authenticate } = require('../../lib/apiAuth.cjs');
+
+/** U chyby kreditu řekne, čí klíč ji vyvolal. Hodnota klíče se nikam nezapisuje. */
+async function describeCreditError(event, body, message) {
+  const external = isExternalModel(body.preferredModel);
+  const ownKey = String((external ? body.externalApiKey : body.apiKey) || '').trim();
+  const account = await authenticate(event.headers).catch(() => null);
+  const source = ownKey ? 'klíč z Nastavení v tomto prohlížeči' : 'klíč na serveru';
+  const who = account?.name || 'nepřihlášený';
+  console.warn(JSON.stringify({ event: 'credit-error', source: ownKey ? 'browser' : 'server', account: who, model: String(body.preferredModel || ''), resolution: String(body.resolution || ''), message: String(message || '').slice(0, 300) }));
+  return `[${source} · účet ${who}] ${message}`;
+}
 
 const cleanJson = (value) => String(value || '').replace(/```json\n?/g, '').replace(/```\n?/g, '').trim();
 const modelFor = (requested, fallback) => String(requested || '').trim() || fallback;
 
 exports.handler = async (event) => {
   if (event.httpMethod !== 'POST') return json(405, { success: false, error: 'Method not allowed' });
+  let body = {};
   try {
-    const body = JSON.parse(event.body || '{}');
+    body = JSON.parse(event.body || '{}');
     const action = String(body.action || '');
     const apiKey = String(body.apiKey || '').trim() || undefined;
 
@@ -91,6 +103,8 @@ exports.handler = async (event) => {
     }
     return json(200, { success: true, result });
   } catch (error) {
-    return json(error?.upstreamStatus || 500, { success: false, error: error?.message || 'OpenRouter request failed', provider: error?.provider, isByok: error?.isByok, quota: error?.quota });
+    let message = error?.message || 'OpenRouter request failed';
+    if (error?.upstreamStatus === 402 || /credit|kredit/i.test(message)) message = await describeCreditError(event, body, message);
+    return json(error?.upstreamStatus || 500, { success: false, error: message, provider: error?.provider, isByok: error?.isByok, quota: error?.quota });
   }
 };
