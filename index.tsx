@@ -1,6 +1,7 @@
 import React from 'react';
 import ReactDOM from 'react-dom/client';
 import App from './App';
+import { AuthGate } from './components/AuthGate';
 import { AppErrorBoundary } from './components/AppErrorBoundary';
 import './src/index.css';
 
@@ -13,7 +14,9 @@ const root = ReactDOM.createRoot(rootElement);
 root.render(
   <React.StrictMode>
     <AppErrorBoundary>
-      <App />
+      <AuthGate>
+        <App />
+      </AuthGate>
     </AppErrorBoundary>
   </React.StrictMode>
 );

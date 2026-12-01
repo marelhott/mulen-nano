@@ -12,15 +12,8 @@ type Tab = 'library' | 'feed' | 'account';
 type Toast = { message: string; type: ToastType };
 const OPEN_EVENT = 'mulen:open-media';
 const AccountPanel = React.lazy(() => import('./AccountScreens').then((module) => ({ default: module.AccountPanel })));
-const InviteGate = React.lazy(() => import('./AccountScreens').then((module) => ({ default: module.InviteGate })));
 const BankScreen = React.lazy(() => import('./BankScreen').then((module) => ({ default: module.BankScreen })));
 const BankGate = React.lazy(() => import('./BankScreen').then((module) => ({ default: module.BankGate })));
-
-/** Pozvánka je v části adresy za `#`, takže se neposílá na server ani do jeho záznamů. */
-function readInvite(): { id: string; code: string } | null {
-  const match = window.location.hash.match(/^#invite=(u[0-9a-f]{12})\.([A-Za-z0-9_-]{10,64})$/);
-  return match ? { id: match[1], code: match[2] } : null;
-}
 
 export function openSharedMedia(tab: Tab = 'library'): void {
   window.dispatchEvent(new CustomEvent(OPEN_EVENT, { detail: tab }));
@@ -135,8 +128,7 @@ function Feed(props: { onToast: (toast: Toast) => void; onChoose?: (files: File[
 }
 
 export function SharedMediaHub(props: { open: boolean; onClose: () => void; onToast: (toast: Toast) => void; theme: 'dark' | 'light' }) {
-  const [invite, setInvite] = useState(readInvite);
-  const [internalOpen, setInternalOpen] = useState(() => Boolean(readInvite()));
+  const [internalOpen, setInternalOpen] = useState(false);
   const [tab, setTab] = useState<Tab>('library');
   const [target, setTarget] = useState<HTMLInputElement | null>(null);
   const [status, setStatus] = useState<BankStatus | null>(null);
@@ -148,12 +140,6 @@ export function SharedMediaHub(props: { open: boolean; onClose: () => void; onTo
   const callbacks = useRef(props);
   callbacks.current = props;
   const open = props.open || internalOpen;
-  const clearInvite = useCallback(() => { window.history.replaceState(null, '', window.location.pathname + window.location.search); setInvite(null); }, []);
-  useEffect(() => {
-    const hash = () => { const next = readInvite(); if (next) { setInvite(next); setInternalOpen(true); } };
-    window.addEventListener('hashchange', hash);
-    return () => window.removeEventListener('hashchange', hash);
-  }, []);
   const close = useCallback(() => { setInternalOpen(false); setTarget(null); callbacks.current.onClose(); }, []);
   const toast = useCallback((value: Toast) => callbacks.current.onToast(value), []);
 
@@ -218,15 +204,15 @@ export function SharedMediaHub(props: { open: boolean; onClose: () => void; onTo
       <header className="flex flex-wrap items-center gap-4 border-b border-[var(--border-color)] p-3 sm:p-4 text-xs">
         <button type="button" aria-pressed={tab === 'library'} className={`flex items-center gap-2 ${tab === 'library' ? 'text-[var(--accent)]' : ''}`} onClick={() => setTab('library')}><Library className="h-4 w-4" />Knihovna zdrojů</button>
         <button type="button" aria-pressed={tab === 'feed'} className={`flex items-center gap-2 ${tab === 'feed' ? 'text-[var(--accent)]' : ''}`} onClick={() => setTab('feed')}><Images className="h-4 w-4" />Všechny výsledky</button>
-        {authed && !invite && <button type="button" disabled={busy} onClick={() => { setBusy(true); void syncLibraryToR2().then(() => toast({ message: 'Lokální obrázky jsou synchronizované do R2.', type: 'success' })).catch(() => toast({ message: 'Synchronizace není dokončená. Lokální data zůstala zachovaná.', type: 'error' })).finally(() => setBusy(false)); }}>Synchronizovat</button>}
-        {authed && !invite && <button type="button" aria-pressed={tab === 'account'} className={`flex items-center gap-2 ${tab === 'account' ? 'text-[var(--accent)]' : ''}`} onClick={() => setTab('account')}><UserRound className="h-4 w-4" aria-hidden="true" />{getBankAccount()?.name || 'Účet'}</button>}
+        {authed && <button type="button" disabled={busy} onClick={() => { setBusy(true); void syncLibraryToR2().then(() => toast({ message: 'Lokální obrázky jsou synchronizované do R2.', type: 'success' })).catch(() => toast({ message: 'Synchronizace není dokončená. Lokální data zůstala zachovaná.', type: 'error' })).finally(() => setBusy(false)); }}>Synchronizovat</button>}
+        {authed && <button type="button" aria-pressed={tab === 'account'} className={`flex items-center gap-2 ${tab === 'account' ? 'text-[var(--accent)]' : ''}`} onClick={() => setTab('account')}><UserRound className="h-4 w-4" aria-hidden="true" />{getBankAccount()?.name || 'Účet'}</button>}
         {target && <button type="button" disabled={busy} className="ml-auto flex items-center gap-2" onClick={() => nativeInput.current?.click()}><Upload className="h-4 w-4" />Z počítače</button>}
         <button type="button" title="Zavřít knihovnu" onClick={close} className={`${target ? '' : 'ml-auto'} p-2`}><X className="h-4 w-4" /></button>
         <input ref={nativeInput} type="file" hidden accept={target?.accept || 'image/*'} multiple={target?.multiple} onChange={(event) => { const files = Array.from(event.target.files || []); event.target.value = ''; if (files.length) useFiles(files); }} />
       </header>
       <div className="relative flex min-h-0 flex-1 flex-col">
         <React.Suspense fallback={<p className="m-auto text-sm">Načítám knihovnu…</p>}>
-        {invite ? <InviteGate invite={invite} onAccepted={clearInvite} onCancel={clearInvite} /> : !authed || !status?.configured ? <BankGate status={status} error={error} onLogin={async (name, pin) => { try { await bankLogin(name, pin); setError(''); } catch (failure) { setError(failure instanceof Error ? failure.message : 'Přihlášení selhalo.'); } }} /> : tab === 'account' ? <AccountPanel onToast={toast} /> : tab === 'library' ? <BankScreen theme={props.theme} onToast={toast} onChoose={target ? (items) => { if (!busy) void choose(items); } : undefined} multiple={target?.multiple} /> : <Feed onToast={toast} onChoose={target ? useFiles : undefined} />}
+        {!authed || !status?.configured ? <BankGate status={status} error={error} onLogin={async (name, pin) => { try { await bankLogin(name, pin); setError(''); } catch (failure) { setError(failure instanceof Error ? failure.message : 'Přihlášení selhalo.'); } }} /> : tab === 'account' ? <AccountPanel onToast={toast} /> : tab === 'library' ? <BankScreen theme={props.theme} onToast={toast} onChoose={target ? (items) => { if (!busy) void choose(items); } : undefined} multiple={target?.multiple} /> : <Feed onToast={toast} onChoose={target ? useFiles : undefined} />}
         </React.Suspense>
       </div>
     </div>
