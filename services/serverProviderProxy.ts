@@ -1,5 +1,5 @@
 import { GenerateImageResult, ImageInput } from './aiProvider';
-import { getBankToken } from './bankService';
+import { getBankAccount, getBankToken } from './bankService';
 import { defaultRetryPolicy } from '../utils/concurrencyRunner';
 import { isExternalImageModel } from '../constants/externalImageModels';
 
@@ -41,10 +41,13 @@ function getStoredOpenRouterKey(): string | undefined {
 
 async function callServerProvider<T>(payload: ServerProviderRequest): Promise<T> {
   const retry = defaultRetryPolicy({ maxAttempts: 3, baseDelayMs: 800 });
+  // Přidaní uživatelé generují vždy z klíčů správce na serveru; klíče uložené v prohlížeči se jim neposílají.
+  const useServerKeys = getBankAccount()?.role === 'user';
   const requestPayload: ServerProviderRequest = {
     ...payload,
-    apiKey: payload.action === 'generateImage' && isExternalImageModel(payload.preferredModel)
+    apiKey: useServerKeys || (payload.action === 'generateImage' && isExternalImageModel(payload.preferredModel))
       ? undefined : payload.apiKey?.trim() || getStoredOpenRouterKey(),
+    ...(useServerKeys ? { externalApiKey: undefined } : {}),
   };
 
   for (let attempt = 1; attempt <= retry.maxAttempts; attempt += 1) {

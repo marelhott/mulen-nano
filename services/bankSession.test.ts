@@ -16,7 +16,7 @@ afterEach(() => vi.unstubAllGlobals());
 describe('Zapamatované přihlášení knihovny', () => {
   it('uloží token, nikoli PIN, a neodhlásí po původních 30 dnech', async () => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(JSON.stringify({ token: 'signed-token', expiresAt: null }))));
-    await bankLogin('654321');
+    await bankLogin('Mara', '654321');
     expect(getBankToken()).toBe('signed-token');
     expect(storage.get('bank.token')).not.toContain('654321');
     const now = vi.spyOn(Date, 'now').mockReturnValue(9e15);
@@ -27,7 +27,7 @@ describe('Zapamatované přihlášení knihovny', () => {
   });
   it('převede dosud platný starý token bez znovuzadání PINu', async () => {
     storage.set('bank.token', JSON.stringify({ token: 'old-token', expiresAt: Date.now() + 60000 }));
-    const fetch = vi.fn().mockResolvedValue(new Response(JSON.stringify({ token: 'persistent-token', expiresAt: null })));
+    const fetch = vi.fn().mockResolvedValue(new Response(JSON.stringify({ token: 'persistent-token', expiresAt: null, user: { id: 'owner', name: 'mara', role: 'owner' } })));
     vi.stubGlobal('fetch', fetch);
     await rememberBankSession();
     expect(fetch.mock.calls[0][1].headers.Authorization).toBe('Bearer old-token');

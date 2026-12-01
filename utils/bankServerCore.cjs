@@ -12,7 +12,8 @@ const IMAGE_TYPES = {
   'image/gif': 'gif',
 };
 
-const KEY_PATTERN = /^(items|thumbs)\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.(jpg|png|webp|gif)$/;
+// Správce má klíče bez předpony (historická data), ostatní uživatelé pod `u/<uid>/`.
+const KEY_PATTERN = /^(u\/u[0-9a-f]{12}\/)?(items|thumbs)\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.(jpg|png|webp|gif)$/;
 const INDEX_KEY = 'index.json';
 
 function b64url(input) {
@@ -23,11 +24,11 @@ function hmacHex(secret, message) {
   return crypto.createHmac('sha256', secret).update(message, 'utf8').digest('hex');
 }
 
-function signToken(secret, now = Date.now(), ttlMs = null) {
+function signToken(secret, now = Date.now(), ttlMs = null, claims = {}) {
   const exp = ttlMs === null ? null : now + ttlMs;
   const payload = b64url(JSON.stringify(exp === null
-    ? { exp, remember: true, nonce: crypto.randomUUID() }
-    : { exp }));
+    ? { ...claims, exp, remember: true, nonce: crypto.randomUUID() }
+    : { ...claims, exp }));
   return { token: `${payload}.${hmacHex(secret, payload)}`, expiresAt: exp };
 }
 
@@ -37,18 +38,25 @@ function safeEqual(a, b) {
   return crypto.timingSafeEqual(ha, hb);
 }
 
-function verifyToken(secret, token, now = Date.now()) {
-  if (!secret || typeof token !== 'string') return false;
+/** Obsah platného tokenu, nebo null. Starší tokeny nenesou `uid` a patří správci. */
+function readClaims(secret, token, now = Date.now()) {
+  if (!secret || typeof token !== 'string') return null;
   const [payload, signature, extra] = token.split('.');
-  if (!payload || !signature || extra !== undefined) return false;
-  if (!safeEqual(signature, hmacHex(secret, payload))) return false;
+  if (!payload || !signature || extra !== undefined) return null;
+  if (!safeEqual(signature, hmacHex(secret, payload))) return null;
   try {
-    const { exp, remember, nonce } = JSON.parse(Buffer.from(payload, 'base64url').toString('utf8'));
-    return (exp === null && remember === true && typeof nonce === 'string' && nonce.length > 0)
+    const claims = JSON.parse(Buffer.from(payload, 'base64url').toString('utf8'));
+    const { exp, remember, nonce } = claims;
+    const valid = (exp === null && remember === true && typeof nonce === 'string' && nonce.length > 0)
       || (Number.isFinite(exp) && exp > now);
+    return valid ? claims : null;
   } catch {
-    return false;
+    return null;
   }
+}
+
+function verifyToken(secret, token, now = Date.now()) {
+  return readClaims(secret, token, now) !== null;
 }
 
 /** Heslo porovnáváme v konstantním čase; prázdné očekávané heslo nikdy nesouhlasí. */
@@ -67,11 +75,17 @@ function isBankKey(key) {
   return typeof key === 'string' && KEY_PATTERN.test(key);
 }
 
-function newObjectKeys(contentType, makeId = () => crypto.randomUUID()) {
+/** Smí účet s touto předponou (správce má prázdnou) sahat na daný objekt? */
+function isOwnedKey(key, prefix) {
+  if (!isBankKey(key)) return false;
+  return prefix ? key.startsWith(prefix) : !key.startsWith('u/');
+}
+
+function newObjectKeys(contentType, makeId = () => crypto.randomUUID(), prefix = '') {
   const ext = IMAGE_TYPES[contentType];
   if (!ext) return null;
   const id = makeId();
-  return { id, itemKey: `items/${id}.${ext}`, thumbKey: `thumbs/${id}.jpg` };
+  return { id, itemKey: `${prefix}items/${id}.${ext}`, thumbKey: `${prefix}thumbs/${id}.jpg` };
 }
 
 function toAmzDate(date) {
@@ -170,7 +184,7 @@ const MAX_INDEX_BYTES = 4 * 1024 * 1024;
 const MAX_ITEMS = 50000;
 
 /** Vrací text chyby, nebo null, když je index v pořádku. */
-function validateIndex(index) {
+function validateIndex(index, prefix = '') {
   if (!index || typeof index !== 'object' || Array.isArray(index)) return 'Index není objekt.';
   if (index.version !== 1) return 'Nepodporovaná verze indexu.';
   if (!Number.isInteger(index.rev) || index.rev < 0) return 'Neplatná revize indexu.';
@@ -178,8 +192,8 @@ function validateIndex(index) {
   if (index.items.length > MAX_ITEMS) return 'Příliš mnoho položek.';
   for (const item of index.items) {
     if (!item || typeof item.id !== 'string') return 'Položka bez id.';
-    if (item.itemKey !== undefined && !isBankKey(item.itemKey)) return 'Položka má neplatný klíč.';
-    if (item.thumbKey !== undefined && !isBankKey(item.thumbKey)) return 'Položka má neplatný klíč náhledu.';
+    if (item.itemKey !== undefined && !isOwnedKey(item.itemKey, prefix)) return 'Položka má neplatný klíč.';
+    if (item.thumbKey !== undefined && !isOwnedKey(item.thumbKey, prefix)) return 'Položka má neplatný klíč náhledu.';
   }
   if (Buffer.byteLength(JSON.stringify(index), 'utf8') > MAX_INDEX_BYTES) return 'Index je příliš velký.';
   return null;
@@ -193,6 +207,8 @@ module.exports = {
   checkPassphrase,
   bearerToken,
   isBankKey,
+  isOwnedKey,
+  readClaims,
   newObjectKeys,
   presignObject,
   signedRequest,

@@ -18,7 +18,7 @@ exports.handler = async (event) => {
       ? !String(body.externalApiKey || '').trim()
       : !apiKey;
     if (usesServerKey) {
-      const unauthorized = denyUnauthorized(event);
+      const unauthorized = await denyUnauthorized(event);
       if (unauthorized) return unauthorized;
     }
 

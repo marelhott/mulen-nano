@@ -1,5 +1,5 @@
 const crypto = require('crypto');
-const bankCore = require('../../utils/bankServerCore.cjs');
+const { authenticate } = require('../../lib/apiAuth.cjs');
 const policyCore = require('../../utils/r2PresignPolicy.cjs');
 
 const JSON_HEADERS = {
@@ -96,12 +96,10 @@ exports.handler = async (event) => {
   try {
     if (event.httpMethod !== 'POST') return json(405, { error: 'Method not allowed' });
 
-    // Stejný přihlašovací token jako Databanka (BANK_PASSPHRASE / BANK_TOKEN_SECRET).
-    const tokenSecret = String(process.env.BANK_TOKEN_SECRET || '').trim();
-    if (!tokenSecret) return json(503, { error: 'Přístup k R2 není nakonfigurovaný (chybí BANK_TOKEN_SECRET).' });
-    if (!bankCore.verifyToken(tokenSecret, bankCore.bearerToken(event.headers))) {
-      return json(401, { error: 'Přihlášení vypršelo nebo chybí.' });
-    }
+    // Stejný přihlašovací token jako Databanka (jméno + PIN, BANK_TOKEN_SECRET).
+    if (!String(process.env.BANK_TOKEN_SECRET || '').trim()) return json(503, { error: 'Přístup k R2 není nakonfigurovaný (chybí BANK_TOKEN_SECRET).' });
+    const account = await authenticate(event.headers);
+    if (!account) return json(401, { error: 'Přihlášení vypršelo nebo chybí.' });
 
     let body = {};
     try {
@@ -113,6 +111,8 @@ exports.handler = async (event) => {
     const checked = policyCore.validatePresignRequest(body, policyCore.policyFromEnv());
     if (checked.error) return json(checked.status, { error: checked.error, ...(checked.extra || {}) });
     const { op, bucket, key, expires } = checked;
+    // Modely a LoRA jsou společné, měnit je smí jen správce.
+    if (op === 'put' && account.role !== 'owner') return json(403, { error: 'Nahrávat modely smí jen správce.' });
 
     const accountId = env('R2_ACCOUNT_ID');
     const accessKeyId = env('R2_ACCESS_KEY_ID');

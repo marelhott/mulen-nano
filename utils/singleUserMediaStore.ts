@@ -1,3 +1,4 @@
+import { mediaAccount, OWNER_ACCOUNT } from './mediaAccount';
 import { isGeneratedImageDeleted } from './generatedImageEvents';
 import { createSingleUserId, readJsonStorage } from './singleUserStore';
 
@@ -41,7 +42,8 @@ type GeneratedRecord = Omit<SingleUserGeneratedImage, 'url' | 'thumbnail'> & {
   thumbnailUrl?: string;
 };
 
-const DB_NAME = 'mulenNanoSingleUserLibrary';
+// Správce zůstává v původní databázi, každý další účet má v prohlížeči vlastní.
+const DB_NAME = mediaAccount === OWNER_ACCOUNT ? 'mulenNanoSingleUserLibrary' : `mulenNanoSingleUserLibrary.${mediaAccount}`;
 const DB_VERSION = 1;
 const SAVED_STORE = 'saved_images';
 const GENERATED_STORE = 'generated_images';
@@ -139,7 +141,7 @@ async function fetchBlobFromUrl(url: string): Promise<Blob> {
 }
 
 async function primeFromAutoBackupIfNeeded(): Promise<void> {
-  if (typeof window === 'undefined') return;
+  if (typeof window === 'undefined' || mediaAccount !== OWNER_ACCOUNT) return;
   if (localStorage.getItem(BACKUP_IMPORT_FLAG)) return;
 
   const backup = readJsonStorage<any | null>(AUTO_BACKUP_KEY, null);

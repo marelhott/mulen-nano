@@ -1,4 +1,4 @@
-import { bankLogin, bankLogout, getBankToken } from './bankService';
+import { bankLogout, getBankToken } from './bankService';
 
 type R2PresignResponse = {
   signedUrl: string;
@@ -8,26 +8,15 @@ type R2PresignResponse = {
   expires: number;
 };
 
-// Sdílené přihlášení s Databankou: /api/r2-presign vyžaduje token. Souběžná volání (více LoRA najednou)
-// čekají na jediný dotaz na heslo.
-let loginInFlight: Promise<void> | null = null;
-
-async function ensureLogin(): Promise<void> {
+// Sdílené přihlášení s Databankou: /api/r2-presign vyžaduje token.
+function ensureLogin(): void {
   if (getBankToken()) return;
-  if (!loginInFlight) {
-    loginInFlight = (async () => {
-      const passphrase = typeof window !== 'undefined' ? window.prompt('Heslo k úložišti LoRA/modelů (stejné jako do Databanky):') : null;
-      if (!passphrase) throw new Error('R2: chybí přihlášení (zadej heslo).');
-      await bankLogin(passphrase);
-    })().finally(() => {
-      loginInFlight = null;
-    });
-  }
-  await loginInFlight;
+  window.dispatchEvent(new CustomEvent('mulen:open-media', { detail: 'library' }));
+  throw new Error('R2: nejdřív se přihlas ke knihovně a akci zopakuj.');
 }
 
 async function postPresign(params: object): Promise<Response> {
-  await ensureLogin();
+  ensureLogin();
   return fetch('/api/r2-presign', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${getBankToken()}` },

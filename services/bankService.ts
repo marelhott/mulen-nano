@@ -2,6 +2,7 @@ import { removeGeneratedImageCopies } from '../utils/generatedImageDeletion';
 // Klient Databanky (Cloudflare R2). Metadata žijí v jednom indexu, obrázky se nahrávají přímo do R2
 // přes předpodepsané odkazy; server je jen podepisuje a hlídá přístup.
 
+import { mediaAccount, OWNER_ACCOUNT, switchMediaAccount } from '../utils/mediaAccount';
 import { addItem, findDuplicate, normalizeBankIndex, removeItems, type BankIndex, type BankItem } from '../utils/bankIndex';
 import { listSavedLibraryImages, removeSavedLibraryImage } from '../utils/singleUserMediaStore';
 
@@ -28,11 +29,16 @@ export class BankAuthError extends Error {
 
 export type BankStatus = { configured: boolean; missing: string[] };
 
+export type BankAccount = { id: string; name: string; role: 'owner' | 'user' };
+type BankSession = { token: string; expiresAt: number | null; user?: BankAccount };
+
 function readToken(): string {
   try {
     const raw = localStorage.getItem(TOKEN_KEY);
     if (!raw) return '';
-    const parsed = JSON.parse(raw) as { token?: string; expiresAt?: number | null };
+    const parsed = JSON.parse(raw) as Partial<BankSession>;
+    // Token jiného účtu, než čí data stránka drží, se nepoužije (do načtení stránky znovu).
+    if ((parsed.user?.id ?? OWNER_ACCOUNT) !== mediaAccount) return '';
     return typeof parsed.token === 'string' && (parsed.expiresAt === null || (typeof parsed.expiresAt === 'number' && parsed.expiresAt > Date.now())) ? parsed.token : '';
   } catch {
     return '';
@@ -46,6 +52,28 @@ export function getBankToken(): string {
 
 export function hasBankToken(): boolean {
   return readToken().length > 0;
+}
+
+/** Přihlášený účet; null bez přihlášení nebo u staršího přihlášení bez účtu (to patří správci). */
+export function getBankAccount(): BankAccount | null {
+  if (!readToken()) return null;
+  try {
+    return (JSON.parse(localStorage.getItem(TOKEN_KEY) || '{}') as BankSession).user ?? null;
+  } catch {
+    return null;
+  }
+}
+
+function saveSession(session: BankSession): void {
+  let reload = false;
+  try {
+    localStorage.setItem(TOKEN_KEY, JSON.stringify(session));
+    reload = switchMediaAccount(session.user?.id ?? OWNER_ACCOUNT);
+  } catch {
+    throw new Error('Prohlížeč nedovolil uložit přihlášení.');
+  }
+  if (reload) window.location.reload();
+  else notify(BANK_AUTH_EVENT);
 }
 
 export function bankLogout(): void {
@@ -90,22 +118,38 @@ export async function bankStatus(): Promise<BankStatus> {
   return await call<BankStatus>({ op: 'status' }, { auth: false });
 }
 
-export async function bankLogin(passphrase: string): Promise<void> {
-  const result = await call<{ token: string; expiresAt: number | null }>({ op: 'login', passphrase }, { auth: false });
-  try {
-    localStorage.setItem(TOKEN_KEY, JSON.stringify(result));
-  } catch {
-    throw new Error('Prohlížeč nedovolil uložit přihlášení.');
-  }
-  notify(BANK_AUTH_EVENT);
+export async function bankLogin(name: string, pin: string): Promise<void> {
+  saveSession(await call<BankSession>({ op: 'login', name, passphrase: pin }, { auth: false }));
 }
 
 export async function rememberBankSession(): Promise<void> {
   if (!readToken()) return;
-  const saved = JSON.parse(localStorage.getItem(TOKEN_KEY) || '{}');
-  if (saved.expiresAt === null) return;
-  const result = await call<{ token: string; expiresAt: null }>({ op: 'session' });
-  localStorage.setItem(TOKEN_KEY, JSON.stringify(result));
+  const saved = JSON.parse(localStorage.getItem(TOKEN_KEY) || '{}') as BankSession;
+  if (saved.expiresAt === null && saved.user) return;
+  saveSession(await call<BankSession>({ op: 'session' }));
+}
+
+// --- pozvánky a správa účtů -------------------------------------------------------------------
+
+export type ManagedUser = { id: string; name: string; ready: boolean; inviteExpiresAt: number | null };
+export type Invite = { id: string; code: string };
+
+export const inviteInfo = (invite: Invite) => call<{ name: string }>({ op: 'invite-info', ...invite }, { auth: false });
+
+export async function acceptInvite(invite: Invite, pin: string, beforeSwitch: () => void): Promise<void> {
+  const session = await call<BankSession>({ op: 'invite-accept', ...invite, pin }, { auth: false });
+  // Odkaz musí z adresy zmizet dřív, než se stránka kvůli změně účtu načte znovu.
+  beforeSwitch();
+  saveSession(session);
+}
+
+export const accountOverview = () => call<{ user: BankAccount; ownerPinSet: boolean }>({ op: 'me' });
+export const listUsers = async () => (await call<{ users: ManagedUser[] }>({ op: 'user-list' })).users;
+export const createUser = (name: string) => call<Invite>({ op: 'user-create', name });
+export const reinviteUser = (id: string) => call<Invite>({ op: 'user-invite', id });
+export const deleteUser = (id: string) => call<{ id: string }>({ op: 'user-delete', id });
+export async function setOwnerPin(name: string, pin: string): Promise<void> {
+  saveSession(await call<BankSession>({ op: 'owner-pin', name, pin }));
 }
 
 export async function loadBankIndex(space: BankSpace = 'library'): Promise<BankIndex> {

@@ -112,3 +112,12 @@ Podporované nové cloudové soubory: JPEG, PNG, WebP, GIF do 40 MB. Nepodporova
 zůstat lokálně, jejich cloudový zápis musí být označen jako nedokončený.
 Obnovování URL ve feedu probíhá při otevření a po 4 minutách; ve zdrojích po otevření nebo chybě náhledu.
 Souběžné offline editace stejného výsledku ze dvou zařízení nemají slučování verzí: poslední potvrzený zápis vítězí.
+
+## Uživatelé a přihlášení
+
+- Přihlašuje se jménem a PINem (6 až 12 číslic). Účty jsou v `users.json` v bucketu Databanky; PINy jen jako scrypt otisk.
+- Správce má původní data (`index.json`, `feed.json`, `items/`, `thumbs/`), ostatní vlastní pod `u/<id>/`.
+- Dokud si správce v záložce účtu nenastaví vlastní PIN, platí jméno `mara` (nebo prázdné) a `BANK_PASSPHRASE`; starší přihlášení platí jako správce. Nastavením PINu se obojí zruší.
+- Uživatele přidává správce. Pozvánka platí 7 dní a jde použít jen jednou.
+- Po 5 špatných pokusech se účet na 15 minut zablokuje. Odvolání přihlášení se projeví do 15 s (u služby na Modalu do 10 min).
+- **Zapomenutý PIN správce:** smazat v R2 objekt `users.json`. Tím se ale odstraní i seznam uživatelů a znovu začnou platit `BANK_PASSPHRASE` i staré tokeny. Šetrnější je v souboru smazat jen `owner.pin` (a `owner.legacyRevoked` nechat `true`).

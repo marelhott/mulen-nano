@@ -4,6 +4,8 @@
 // z prostředí a podepsaný token; klíče objektů vytváří výhradně server.
 
 const core = require('../../utils/bankServerCore.cjs');
+const users = require('../../utils/bankUsers.cjs');
+const { authenticate, userStore } = require('../../lib/apiAuth.cjs');
 
 const JSON_HEADERS = { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' };
 const DOWNLOAD_EXPIRES = 3600;
@@ -76,13 +78,14 @@ async function writeIndex(cfg, indexKey, index, etag) {
   return { conflict: false, etag: response.headers.get('etag') };
 }
 
-function validKeys(keys) {
-  return Array.isArray(keys) && keys.length > 0 && keys.length <= MAX_KEYS_PER_CALL && keys.every(core.isBankKey);
+function validKeys(keys, prefix) {
+  return Array.isArray(keys) && keys.length > 0 && keys.length <= MAX_KEYS_PER_CALL && keys.every((key) => core.isOwnedKey(key, prefix));
 }
 
-async function handleAuthed(op, body, cfg) {
+async function handleAuthed(op, body, cfg, account) {
+  const prefix = users.keyPrefix(account.id);
   if (body.space !== undefined && !['library', 'feed'].includes(body.space)) return json(400, { error: 'Neplatný prostor knihovny.' });
-  const indexKey = body.space === 'feed' ? 'feed.json' : core.INDEX_KEY;
+  const indexKey = prefix + (body.space === 'feed' ? 'feed.json' : core.INDEX_KEY);
   switch (op) {
     case 'index-get': {
       const { index, etag } = await readIndex(cfg, indexKey);
@@ -91,7 +94,7 @@ async function handleAuthed(op, body, cfg) {
 
     case 'index-put': {
       const next = body.index;
-      const problem = core.validateIndex(next);
+      const problem = core.validateIndex(next, prefix);
       if (problem) return json(400, { error: problem });
       const current = await readIndex(cfg, indexKey);
       // Revize hlídá souběžné úpravy (dvě okna, dvě zařízení); klient při konfliktu načte znovu.
@@ -109,7 +112,7 @@ async function handleAuthed(op, body, cfg) {
       const size = Number(body.size || 0);
       if (!core.IMAGE_TYPES[contentType]) return json(400, { error: 'Nepodporovaný typ obrázku (JPEG, PNG, WebP, GIF).' });
       if (!Number.isFinite(size) || size <= 0 || size > MAX_UPLOAD_BYTES) return json(400, { error: 'Obrázek je prázdný nebo větší než 40 MB.' });
-      const keys = core.newObjectKeys(contentType);
+      const keys = core.newObjectKeys(contentType, undefined, prefix);
       return json(200, {
         id: keys.id,
         itemKey: keys.itemKey,
@@ -121,14 +124,14 @@ async function handleAuthed(op, body, cfg) {
     }
 
     case 'download-urls': {
-      if (!validKeys(body.keys)) return json(400, { error: 'Neplatný seznam klíčů.' });
+      if (!validKeys(body.keys, prefix)) return json(400, { error: 'Neplatný seznam klíčů.' });
       const urls = {};
       for (const key of body.keys) urls[key] = sign(cfg, 'GET', key, { expires: DOWNLOAD_EXPIRES });
       return json(200, { urls, expires: DOWNLOAD_EXPIRES });
     }
 
     case 'delete-objects': {
-      if (!validKeys(body.keys)) return json(400, { error: 'Neplatný seznam klíčů.' });
+      if (!validKeys(body.keys, prefix)) return json(400, { error: 'Neplatný seznam klíčů.' });
       const results = await Promise.all(
         body.keys.map(async (key) => {
           const response = await fetch(sign(cfg, 'DELETE', key, { expires: 60 }), { method: 'DELETE' });
@@ -160,22 +163,49 @@ exports.handler = async (event) => {
     if (op === 'status') return json(200, { configured: missing.length === 0, missing });
     if (missing.length > 0) return json(503, { error: 'Databanka není nakonfigurovaná.', missing });
 
-    if (op === 'login') {
-      if (!core.checkPassphrase(body.passphrase, cfg.passphrase)) {
-        // Zpomalení brání rychlému hádání (na Vercelu nejede rate limit z dev serveru).
-        await new Promise((resolve) => setTimeout(resolve, FAILED_LOGIN_DELAY_MS));
-        return json(401, { error: 'Nesprávný PIN.' });
-      }
-      return json(200, core.signToken(cfg.tokenSecret));
-    }
+    const store = userStore();
+    // Po přihlášení vydáme trvalý token svázaný s účtem a jeho verzí.
+    const session = ({ user, ver }) => json(200, {
+      ...core.signToken(cfg.tokenSecret, Date.now(), null, { uid: user.id, ver }),
+      user,
+    });
 
-    if (!core.verifyToken(cfg.tokenSecret, core.bearerToken(event.headers))) {
-      return json(401, { error: 'Přihlášení vypršelo nebo chybí.' });
+    if (op === 'login') {
+      try {
+        return session(await users.login(store, { name: body.name, pin: body.passphrase, ownerPassphrase: cfg.passphrase }));
+      } catch (error) {
+        // Zpomalení brání rychlému zkoušení; počítadlo pokusů je v uložených účtech.
+        if (error.status === 401) await new Promise((resolve) => setTimeout(resolve, FAILED_LOGIN_DELAY_MS));
+        throw error;
+      }
     }
+    if (op === 'invite-info') {
+      return json(200, { name: users.checkInvite((await store.read()).data, body.id, body.code).name });
+    }
+    if (op === 'invite-accept') return session(await users.acceptInvite(store, { id: body.id, code: body.code, pin: body.pin }));
+
+    const account = await authenticate(event.headers);
+    if (!account) return json(401, { error: 'Přihlášení vypršelo nebo chybí.' });
+
     // Platné starší přihlášení lze převést bez opětovného zadání PINu.
-    if (op === 'session') return json(200, core.signToken(cfg.tokenSecret));
-    return await handleAuthed(op, body, cfg);
+    if (op === 'session') {
+      const claims = core.readClaims(cfg.tokenSecret, core.bearerToken(event.headers));
+      const kept = claims.uid === undefined ? {} : { uid: claims.uid, ver: claims.ver };
+      return json(200, { ...core.signToken(cfg.tokenSecret, Date.now(), null, kept), user: account });
+    }
+    if (op === 'me') return json(200, { user: account, ownerPinSet: Boolean((await store.read()).data.owner.pin) });
+
+    if (op.startsWith('user-') || op === 'owner-pin') {
+      if (account.role !== 'owner') return json(403, { error: 'Účty spravuje jen správce.' });
+      if (op === 'user-list') return json(200, { users: users.listUsers((await store.read()).data) });
+      if (op === 'user-create') return json(200, await users.createUser(store, body.name));
+      if (op === 'user-invite') return json(200, await users.reinviteUser(store, body.id));
+      if (op === 'user-delete') return json(200, await users.deleteUser(store, body.id));
+      if (op === 'owner-pin') return session(await users.setOwnerPin(store, { name: body.name, pin: body.pin }));
+    }
+    return await handleAuthed(op, body, cfg, account);
   } catch (err) {
+    if (err instanceof users.UserError) return json(err.status, { error: err.message });
     return json(500, { error: 'Databanka selhala.', detail: String(err?.message || err) });
   }
 };

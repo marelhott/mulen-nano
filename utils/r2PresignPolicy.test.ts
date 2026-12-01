@@ -1,5 +1,5 @@
 import { createRequire } from 'node:module';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 const policyCore = createRequire(import.meta.url)('./r2PresignPolicy.cjs');
 const bankCore = createRequire(import.meta.url)('./bankServerCore.cjs');
@@ -72,6 +72,7 @@ describe('sdílený token Databanky pro r2-presign', () => {
     const call = (headers: Record<string, string>) =>
       handler({ httpMethod: 'POST', headers, body: JSON.stringify({ op: 'get', bucket: 'loras', key: 'loras/a.safetensors' }) });
     const old = { ...process.env };
+    vi.stubGlobal('fetch', async () => new Response('', { status: 404 }));
     try {
       delete process.env.BANK_TOKEN_SECRET;
       expect((await call({})).statusCode).toBe(503);
@@ -86,6 +87,7 @@ describe('sdílený token Databanky pro r2-presign', () => {
       expect(JSON.parse(ok.body).signedUrl).toContain('X-Amz-Signature=');
     } finally {
       process.env = old;
+      vi.unstubAllGlobals();
     }
   });
 });

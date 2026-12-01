@@ -74,7 +74,8 @@ const SUPPORTED_UPLOAD = ['image/jpeg', 'image/png', 'image/webp', 'image/gif'];
 
 // --- přihlášení -----------------------------------------------------------------------------------
 
-export function BankGate(props: { status: BankStatus | null; error: string; onLogin: (passphrase: string) => Promise<void> }) {
+export function BankGate(props: { status: BankStatus | null; error: string; onLogin: (name: string, pin: string) => Promise<void> }) {
+  const [name, setName] = React.useState('');
   const [passphrase, setPassphrase] = React.useState('');
   const [busy, setBusy] = React.useState(false);
   const { status } = props;
@@ -98,36 +99,30 @@ export function BankGate(props: { status: BankStatus | null; error: string; onLo
 
   return (
     <form
-      className="m-auto w-full max-w-xs space-y-3 p-6"
+      className="m-auto w-full max-w-xs space-y-5 p-6"
       onSubmit={async (e) => {
         e.preventDefault();
         if (!passphrase || busy) return;
         setBusy(true);
         try {
-          await props.onLogin(passphrase);
+          await props.onLogin(name, passphrase);
         } finally {
           setBusy(false);
         }
       }}
     >
-      <h2 className="text-[11px] font-black uppercase tracking-[0.3em] text-[var(--text-primary)]">Databanka</h2>
-      <input
-        type="password"
-        value={passphrase}
-        onChange={(e) => setPassphrase(e.target.value)}
-        placeholder="PIN k Databance"
-        aria-label="PIN k Databance"
-        inputMode="numeric"
-        pattern="[0-9]{6}"
-        minLength={6}
-        maxLength={6}
-        autoComplete="current-password"
-        autoFocus
-        className="w-full border-0 border-b border-[var(--border-color)] bg-transparent p-1.5 text-[11px] text-[var(--text-primary)] outline-none focus:border-[var(--accent)]"
-      />
-      {props.error ? <div className="text-[9px] font-bold text-red-400">{props.error}</div> : null}
+      <h2 className="mn-account-title">Přihlášení</h2>
+      <label className="mn-field">
+        <span>Jméno</span>
+        <input type="text" value={name} onChange={(e) => setName(e.target.value)} autoComplete="username" autoCapitalize="none" spellCheck={false} maxLength={30} autoFocus />
+      </label>
+      <label className="mn-field">
+        <span>PIN</span>
+        <input type="password" value={passphrase} onChange={(e) => setPassphrase(e.target.value)} inputMode="numeric" maxLength={64} autoComplete="current-password" />
+      </label>
+      {props.error ? <p role="alert" className="mn-field-error">{props.error}</p> : null}
       <button type="submit" disabled={!passphrase || busy} className="mn-action-primary">
-        {busy ? 'Ověřuji…' : 'Odemknout'}
+        {busy ? 'Ověřuji…' : 'Přihlásit'}
       </button>
     </form>
   );
@@ -584,9 +579,9 @@ export function BankScreen(props: { onToast: (toast: { message: string; type: To
         <BankGate
           status={status}
           error={loginError}
-          onLogin={async (passphrase) => {
+          onLogin={async (name, pin) => {
             try {
-              await bankLogin(passphrase);
+              await bankLogin(name, pin);
               setLoginError('');
               setAuthed(true);
             } catch (error: any) {

@@ -8,7 +8,7 @@ exports.handler = async (event) => {
     const apiKey = String(body.apiKey || getOpenRouterKey()).trim();
     // Test serverového klíče je citlivý; test vlastního klíče PIN nevyžaduje.
     if (!String(body.apiKey || '').trim()) {
-      const unauthorized = denyUnauthorized(event);
+      const unauthorized = await denyUnauthorized(event);
       if (unauthorized) return unauthorized;
     }
     if (!apiKey) return json(400, { success: false, error: 'OPENROUTER_API_KEY není nastavený.' });
