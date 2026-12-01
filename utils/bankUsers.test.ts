@@ -125,6 +125,16 @@ describe('účty Databanky', () => {
     expect((await call({ op: 'index-get' }, renewed.token)).status).toBe(401);
   });
 
+  it('obnova přes BANK_OWNER_RESET pustí správce bez jména i po zapomenutém PINu, jinak ne', async () => {
+    await call({ op: 'owner-pin', name: 'Zapomenute', pin: '808080' }, legacy());
+    expect((await call({ op: 'login', name: '', passphrase: '111222' })).status).toBe(401);
+    vi.stubEnv('BANK_OWNER_RESET', '1');
+    expect((await call({ op: 'login', name: '', passphrase: '000000' })).status).toBe(401);
+    const result = await call({ op: 'login', name: '', passphrase: '111222' });
+    expect(result.user).toMatchObject({ id: 'owner', name: 'Zapomenute' });
+    expect((await call({ op: 'index-get' }, result.token)).status).toBe(200);
+  }, 15000);
+
   it('vlastní PIN správce odhlásí staré tokeny a zruší původní PIN', async () => {
     const result = await call({ op: 'owner-pin', name: 'Mara', pin: '808080' }, legacy());
     expect(result.status).toBe(200);

@@ -120,4 +120,4 @@ Souběžné offline editace stejného výsledku ze dvou zařízení nemají slu�
 - Dokud si správce v záložce účtu nenastaví vlastní PIN, platí jméno `mara` (nebo prázdné) a `BANK_PASSPHRASE`; starší přihlášení platí jako správce. Nastavením PINu se obojí zruší.
 - Uživatele přidává správce. Pozvánka platí 7 dní a jde použít jen jednou.
 - Po 5 špatných pokusech se účet na 15 minut zablokuje. Odvolání přihlášení se projeví do 15 s (u služby na Modalu do 10 min).
-- **Zapomenutý PIN správce:** smazat v R2 objekt `users.json`. Tím se ale odstraní i seznam uživatelů a znovu začnou platit `BANK_PASSPHRASE` i staré tokeny. Šetrnější je v souboru smazat jen `owner.pin` (a `owner.legacyRevoked` nechat `true`).
+- **Zapomenuté jméno nebo PIN správce:** na Vercelu nastav nový `BANK_PASSPHRASE`, přidej `BANK_OWNER_RESET=1` a udělej Redeploy. Přihlas se s prázdným jménem a tímto PINem, v účtu uvidíš své jméno a nastavíš nový PIN. Pak `BANK_OWNER_RESET` smaž a znovu nasaď. Data ani ostatní uživatelé se nemění.

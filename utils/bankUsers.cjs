@@ -82,11 +82,14 @@ async function mutate(store, change) {
  * Ověří jméno a PIN. Pokus se započítá a uloží ještě před ověřením: když zápis narazí na souběh,
  * PIN se vůbec nezkontroluje, takže paralelní hádání neobejde blokování.
  */
-async function login(store, { name, pin, ownerPassphrase, now = Date.now() }) {
+async function login(store, { name, pin, ownerPassphrase, ownerReset = false, now = Date.now() }) {
   const wrong = () => new UserError(401, 'Nesprávné jméno nebo PIN.');
   const { data, etag } = await store.read();
   const wanted = normalizeName(name);
-  const entry = accounts(data).find((candidate) => normalizeName(candidate.record.name) === wanted)
+  // Obnova správce (jen přes proměnnou prostředí) funguje i při zapomenutém jménu.
+  const recovering = ownerReset && (!wanted || wanted === DEFAULT_OWNER_NAME || wanted === normalizeName(data.owner.name));
+  const entry = (recovering ? findById(data, OWNER_ID) : undefined)
+    || accounts(data).find((candidate) => normalizeName(candidate.record.name) === wanted)
     || (!wanted && !data.owner.pin ? findById(data, OWNER_ID) : undefined);
   if (!entry) throw wrong();
   const { record, id } = entry;
@@ -99,7 +102,7 @@ async function login(store, { name, pin, ownerPassphrase, now = Date.now() }) {
   if ((await store.write(data, etag)).conflict) throw new UserError(429, 'Probíhá jiný pokus o přihlášení. Zkus to za chvíli.');
 
   // Než si správce nastaví vlastní PIN, platí původní PIN z prostředí.
-  const ok = record.pin
+  const ok = record.pin && !(recovering && id === OWNER_ID)
     ? pinMatches(pin, record.pin)
     : id === OWNER_ID && Boolean(ownerPassphrase) && typeof pin === 'string' && same(pin, ownerPassphrase);
   if (!ok) throw wrong();

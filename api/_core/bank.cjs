@@ -172,7 +172,7 @@ exports.handler = async (event) => {
 
     if (op === 'login') {
       try {
-        return session(await users.login(store, { name: body.name, pin: body.passphrase, ownerPassphrase: cfg.passphrase }));
+        return session(await users.login(store, { name: body.name, pin: body.passphrase, ownerPassphrase: cfg.passphrase, ownerReset: String(process.env.BANK_OWNER_RESET || '').trim() === '1' }));
       } catch (error) {
         // Zpomalení brání rychlému zkoušení; počítadlo pokusů je v uložených účtech.
         if (error.status === 401) await new Promise((resolve) => setTimeout(resolve, FAILED_LOGIN_DELAY_MS));
