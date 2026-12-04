@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { AIProviderType, ProviderSettings } from '../services/aiProvider';
 import type { NanoBananaImageModel } from '../constants/timings';
-import { imageModelById } from '../constants/imageModels';
+import { imageModelById, migrateImageModel } from '../constants/imageModels';
 
 const SETTINGS_KEY = 'providerSettings';
 const MODEL_KEY = 'nanoBananaImageModel';
@@ -16,7 +16,7 @@ const SUPPORTED_IMAGE_MODELS: NanoBananaImageModel[] = [
 ];
 
 function readStoredImageModel(): NanoBananaImageModel {
-  const storedModel = localStorage.getItem(MODEL_KEY);
+  const storedModel = migrateImageModel(localStorage.getItem(MODEL_KEY) || '');
   if (storedModel === LEGACY_GPT_IMAGE_MODEL) return GPT_IMAGE_2_5_MODEL;
   if (storedModel === LEGACY_FLASH_IMAGE_MODEL || storedModel === `${LEGACY_FLASH_IMAGE_MODEL}-preview`) {
     return NANO_BANANA_2_1_MODEL;

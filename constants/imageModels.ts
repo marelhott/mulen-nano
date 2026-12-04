@@ -3,7 +3,7 @@ export const IMAGE_MODELS = [
   { id: 'nano-pro', title: 'Nano Pro', model: 'google/gemini-3-pro-image', minInputs: 0, maxInputs: 14, resolution: '1K' },
   { id: 'gemini', title: 'Nano Banana 2.1', model: 'google/gemini-nano-banana-2.1', minInputs: 0, maxInputs: 14, resolution: '1K' },
   { id: 'gpt', title: 'GPT Image 2.5', model: 'openai/gpt-image-2.5-sunburst', minInputs: 0, maxInputs: 16, resolution: undefined },
-  { id: 'flux', title: 'FLUX 3', model: 'black-forest-labs/flux-3-image', minInputs: 0, maxInputs: 10, resolution: '1K' },
+  { id: 'flux', title: 'FLUX 3.1', model: 'black-forest-labs/flux-3-1-image', minInputs: 0, maxInputs: 10, resolution: '1K' },
   { id: 'seedream', title: 'Seedream 5 Pro', model: 'bytedance-seed/seedream-5-0-pro', minInputs: 0, maxInputs: 14, resolution: '1K' },
   { id: 'muse', title: 'Muse', model: 'meta/muse-image', minInputs: 0, maxInputs: undefined, resolution: undefined },
   { id: 'grok', title: 'Grok Image 2', model: 'x-ai/grok-imagine-image-2.0', minInputs: 0, maxInputs: 3, resolution: '1K' },
@@ -17,6 +17,10 @@ export const IMAGE_MODELS = [
 
 export type ImageModelId = (typeof IMAGE_MODELS)[number]['model'];
 export type ImageModelChoice = (typeof IMAGE_MODELS)[number]['id'];
+/** Uložený výběr nahrazeného modelu převede na jeho nástupce. */
+export function migrateImageModel(model: string): string {
+  return model === 'black-forest-labs/flux-3-image' ? 'black-forest-labs/flux-3-1-image' : model;
+}
 export function imageModelById(model: string) {
   return IMAGE_MODELS.find((item) => item.model === model);
 }
